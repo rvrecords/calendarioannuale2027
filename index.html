@@ -37,6 +37,11 @@ dialog label{display:block;font-size:12px;color:var(--mut);margin-top:10px}dialo
 #upd{display:none;position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:#1b2a4e;color:#fff;padding:10px 16px;border-radius:10px;z-index:20;box-shadow:0 4px 20px #0006}
 #upd button{margin-left:10px}
 @media print{.bar,.x,.ed,#upd{display:none!important}header,footer{-webkit-print-color-adjust:exact}}
+
+.locked .bar,.locked .stats,.locked main{display:none}
+#lockscr{display:none;position:fixed;inset:0;background:#fbf6e6;z-index:50;align-items:center;justify-content:center;flex-direction:column;gap:12px;padding:20px;text-align:center}
+#lockscr img{width:96px;height:96px;border-radius:16px;box-shadow:0 3px 12px #0006}#lockscr form{display:flex;flex-direction:column;gap:10px;width:min(320px,90vw)}
+#lerr{color:#b91c1c;font-size:13px;min-height:16px}#lockscr a{font-size:12px;color:#4a5675;cursor:pointer;text-decoration:underline}
 </style></head><body>
 <header><div class="brand"><img alt="RV Records" src="icon-192.png"><div><h1>Calendario 2027</h1><div class="sub">Festivos de Colombia · Carreras · Conciertos · Eventos personales</div></div></div><div class="legend" id="legend"></div></header>
 <div class="bar">
@@ -50,6 +55,7 @@ dialog label{display:block;font-size:12px;color:var(--mut);margin-top:10px}dialo
 <label class="btn">⬆ Importar<input type="file" accept=".json,application/json" multiple hidden onchange="importFiles(event)"></label>
 <label class="chk"><input type="checkbox" id="repl"> Reemplazar todo</label>
 <button onclick="editPStatus()">✎ Estados personales</button>
+<button id="lockBtn" class="lock" onclick="lockMenu()"></button>
 <button onclick="window.print()">🖨</button>
 <button class="dng" onclick="resetAll()">Restaurar</button>
 </div>
@@ -72,6 +78,12 @@ dialog label{display:block;font-size:12px;color:var(--mut);margin-top:10px}dialo
 <label>Contraseña<input id="pw1" type="password" autocomplete="off"></label>
 <div id="pw2W"><label>Repite la contraseña<input id="pw2" type="password" autocomplete="off"></label></div>
 <div style="margin-top:16px;display:flex;gap:8px;justify-content:flex-end"><button type="button" onclick="document.getElementById('pdlg').close('cancel')">Cancelar</button><button class="pri">Aceptar</button></div></form></dialog>
+<div id="lockscr"><img alt="RV Records" src="icon-192.png"><h2 style="margin:0;color:#1b2a4e">Calendario 2027</h2>
+<form onsubmit="unlock(event)"><input id="lpw" type="password" placeholder="Contraseña" autocomplete="current-password"><button class="pri">Desbloquear</button><div id="lerr"></div></form>
+<a onclick="forgot()">Olvidé mi contraseña</a></div>
+<dialog id="ldlg"><h3 style="margin:0 0 12px">🔐 Bloqueo de la app</h3><div style="display:flex;flex-direction:column;gap:8px">
+<button onclick="location.reload()">Bloquear ahora</button><button onclick="document.getElementById('ldlg').close();enableLock()">Cambiar contraseña</button>
+<button class="dng" onclick="disableLock()">Desactivar bloqueo</button><button onclick="document.getElementById('ldlg').close()">Cerrar</button></div></dialog>
 <script>
 const KEY='calendario2027_v3', OLDKEYS=['calendario2027_v2'];
 const PSTATUS_DEF=['Pendiente','Confirmado','Realizado','Cancelado/Reprogramado'];
@@ -138,10 +150,28 @@ R('2027-11-28','Maratón Bogotá / Corre Mi Tierra / Policía (nov., por confirm
 C('2027-03-10','Queens of the Stone Age – Perfect World Tour','Bogotá','El Corazón de Bogotá Arena, 8:00 p. m. (puertas 7:00 p. m.). Entradas COP 299.000–599.000 + cargo por servicio.'),
 C('2027-09-01','Enrique Bunbury – 60 años (septiembre, fecha por confirmar)','Bogotá','Único concierto de Bunbury en América en 2027; día y recinto por anunciar.'),
 ];
-let S=load();
+let S=null;
 function seedState(){return {events:JSON.parse(JSON.stringify(SEED)),pstatus:[...PSTATUS_DEF],hide:false}}
 function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&Array.isArray(s.events))return s}catch(e){}return seedState()}
-function save(){localStorage.setItem(KEY,JSON.stringify(S))}
+let LK=null,LSALT=null,LITER=600000,chain=Promise.resolve(),hiddenAt=0;
+function save(){if(LK){const snap=JSON.stringify(S),salt=LSALT,it=LITER,k=LK;
+ chain=chain.then(async()=>{const iv=crypto.getRandomValues(new Uint8Array(12));const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},k,new TextEncoder().encode(snap));
+  localStorage.setItem(KEY,JSON.stringify({enc:true,iter:it,salt:b64(salt),iv:b64(iv),data:b64(ct)}))}).catch(e=>alert('Error al guardar: '+e.message))}
+ else localStorage.setItem(KEY,JSON.stringify(S))}
+function rawStore(){try{return JSON.parse(localStorage.getItem(KEY))}catch(e){return null}}
+function boot(){const r=rawStore();if(r&&r.enc){document.body.classList.add('locked');$('lockscr').style.display='flex';$('lpw').focus()}else{S=load();init()}}
+async function unlock(ev){ev.preventDefault();const r=rawStore(),pw=$('lpw').value;if(!pw)return;
+ try{const salt=unb64(r.salt),k=await dKey(pw,salt,r.iter||ITER);
+  const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(r.iv)},k,unb64(r.data));const s=JSON.parse(new TextDecoder().decode(pt));
+  S=s;LK=k;LSALT=salt;LITER=r.iter||ITER;$('lpw').value='';$('lockscr').style.display='none';document.body.classList.remove('locked');init()}
+ catch(e){$('lerr').textContent='Contraseña incorrecta';$('lpw').select()}}
+function forgot(){if(confirm('Se borrarán los datos guardados en ESTE dispositivo (no tus respaldos). Luego podrás importar tu archivo completo cifrado. ¿Continuar?')){localStorage.removeItem(KEY);location.reload()}}
+function updLock(){$('lockBtn').textContent=LK?'🔐 Bloqueo: activo':'🔓 Activar bloqueo'}
+async function enableLock(){const pw=await askPw('Contraseña para abrir la app (mín. 8 caracteres). Si la olvidas, tendrás que borrar los datos locales e importar tu respaldo:',true);if(!pw)return;
+ LSALT=crypto.getRandomValues(new Uint8Array(16));LITER=ITER;LK=await dKey(pw,LSALT,ITER);save();updLock();alert('Bloqueo activado. La app pedirá la contraseña al abrirse y tras 2 minutos en segundo plano.')}
+function lockMenu(){if(!LK){if(confirm('Antes de activar el bloqueo, te recomiendo hacer "Exportar completo" como respaldo.\n¿Activar el bloqueo ahora?'))enableLock()}else $('ldlg').showModal()}
+function disableLock(){if(confirm('¿Desactivar el bloqueo? Los datos locales quedarán sin cifrar en este dispositivo.')){LK=null;save();updLock();$('ldlg').close()}}
+document.addEventListener('visibilitychange',()=>{if(!LK)return;if(document.hidden)hiddenAt=Date.now();else if(Date.now()-hiddenAt>120000)location.reload()});
 const $=id=>document.getElementById(id), dlg=$('dlg');
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const isP=e=>e.type==='Personal';
@@ -154,7 +184,7 @@ function init(){
  $('fType').innerHTML='<option value="">Todos los tipos</option>'+Object.keys(TYPES).map(t=>`<option>${t}</option>`).join('');
  $('eType').innerHTML=Object.keys(TYPES).map(t=>`<option>${t}</option>`).join('');
  $('eCat').innerHTML=Object.keys(CATS).map(c=>`<option>${c}</option>`).join('');
- $('hide').checked=!!S.hide;
+ $('hide').checked=!!S.hide;updLock();
  render();
 }
 function render(){
@@ -269,5 +299,5 @@ if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){
  });
  let rl=false;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!rl){rl=true;location.reload()}});
 }
-init();
+boot();
 </script></body></html>
